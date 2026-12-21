@@ -1,0 +1,33 @@
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+
+ozellikler, etiketler = make_classification(n_samples=400, n_features=8, random_state=5)
+
+# test_size must be a valid ratio between 0 and 1
+egitimX, testX, egitimY, testY = train_test_split(
+    ozellikler, etiketler, test_size=0.25, random_state=5
+)
+
+# bootstrap is left enabled so oob_score is meaningful; max_features is spelled correctly
+ormanModeli = RandomForestClassifier(
+    n_estimators=100,
+    bootstrap=True,
+    oob_score=True,
+    max_features="sqrt",
+    random_state=5
+)
+
+# fit() is called first, then feature importances are accessed
+ormanModeli.fit(egitimX, egitimY)
+print(ormanModeli.feature_importances_.round(3))
+
+# Variable name corrected
+dogruluk = ormanModeli.score(testX, testY)
+print(f"Accuracy: {dogruluk:.3f}")
+print(f"OOB score: {ormanModeli.oob_score_:.3f}")
+
+# Output:
+# [0.036 0.04  0.267 0.046 0.224 0.227 0.034 0.127]
+# Accuracy: 0.900
+# OOB score: 0.920
