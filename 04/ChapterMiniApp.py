@@ -7,85 +7,86 @@ from sklearn.decomposition import PCA
 from sklearn.feature_selection import SelectKBest, f_classif
 from sklearn.manifold import TSNE
 
-class OznitelikMuhendisligiPipeline:
+class FeaturePipeline:
     # Produces model-ready and visualization-ready output from raw Telco Churn data
 
-    def __init__(self, varyansEsigi=0.90, secilecekOznitelikSayisi=6):
-        self.olcekleyici = StandardScaler()
-        self.pcaModeli = PCA(n_components=varyansEsigi, random_state=42)
-        self.oznitelikSecici = SelectKBest(
-            score_func=f_classif, k=secilecekOznitelikSayisi
+    def __init__(self, variance_threshold=0.90, selected_feature_count=6):
+        self.scaler = StandardScaler()
+        self.pca_model = PCA(n_components=variance_threshold, random_state=42)
+        self.feature_selector = SelectKBest(
+            score_func=f_classif, k=selected_feature_count
         )
 
-    def ozellik_turet(self, veri, referansTarih):
+    def derive_features(self, data_frame, reference_date):
         # Derives tenure and ratio features from the raw columns
-        veri = veri.copy()
-        veri["musteriKidemAy"] = (
-            (referansTarih - veri["sozlesmeBaslangic"]).dt.days // 30
+        data_frame = data_frame.copy()
+        data_frame["tenure_months"] = (
+            (reference_date - data_frame["contract_start"]).dt.days // 30
         )
-        veri["ucretOraniAylikToplam"] = np.where(
-            veri["toplamUcret"] > 0,
-            veri["aylikUcret"] / veri["toplamUcret"],
-            0.0,
-        )
-        return veri.drop(columns=["sozlesmeBaslangic"])
+        total = data_frame["total_charge"]
+        data_frame["charge_ratio"] = data_frame["monthly_charge"] / total.mask(total == 0)
+        return data_frame.drop(columns=["contract_start"])
 
-    def egit(self, egitimVerisi, egitimHedef, referansTarih):
+    def fit_transform_train(self, training_data, training_target, reference_date):
         # All transformations are learned from the training data only
-        egitimTuretilmis = self.ozellik_turet(egitimVerisi, referansTarih)
-        sayisalSutunlar = egitimTuretilmis.drop(columns=["musteriId"])
+        derived_train = self.derive_features(training_data, reference_date)
+        numeric_columns = derived_train.drop(columns=["customer_id"])
 
-        egitimOlcekli = self.olcekleyici.fit_transform(sayisalSutunlar)
-        egitimSecili = self.oznitelikSecici.fit_transform(egitimOlcekli, egitimHedef)
-        egitimPca = self.pcaModeli.fit_transform(egitimSecili)
-        return egitimPca
+        self.training_medians = numeric_columns.median()
+        numeric_columns = numeric_columns.fillna(self.training_medians)
+        scaled_train = self.scaler.fit_transform(numeric_columns)
+        selected_train = self.feature_selector.fit_transform(scaled_train, training_target)
+        train_pca = self.pca_model.fit_transform(selected_train)
+        return train_pca
 
-    def uygula(self, testVerisi, referansTarih):
+    def transform_test(self, test_data, reference_date):
         # Only the learned transformations are applied to the test data (transform)
-        testTuretilmis = self.ozellik_turet(testVerisi, referansTarih)
-        sayisalSutunlar = testTuretilmis.drop(columns=["musteriId"])
+        derived_test = self.derive_features(test_data, reference_date)
+        numeric_columns = derived_test.drop(columns=["customer_id"])
 
-        testOlcekli = self.olcekleyici.transform(sayisalSutunlar)
-        testSecili = self.oznitelikSecici.transform(testOlcekli)
-        testPca = self.pcaModeli.transform(testSecili)
-        return testPca
+        numeric_columns = numeric_columns.fillna(self.training_medians)
+        scaled_test = self.scaler.transform(numeric_columns)
+        selected_test = self.feature_selector.transform(scaled_test)
+        test_pca = self.pca_model.transform(selected_test)
+        return test_pca
 
-    def gorsellestirme_icin_izdusum(self, tumVeri, referansTarih):
+    def project_for_display(self, full_data, reference_date):
         # t-SNE is for visualization only; no training/test split is made
-        turetilmis = self.ozellik_turet(tumVeri, referansTarih)
-        sayisalSutunlar = turetilmis.drop(columns=["musteriId"])
-        olcekli = StandardScaler().fit_transform(sayisalSutunlar)
+        derived = self.derive_features(full_data, reference_date)
+        numeric_columns = derived.drop(columns=["customer_id"])
+        clean = numeric_columns.fillna(numeric_columns.median())
+        scaled = StandardScaler().fit_transform(clean)
         return TSNE(
             n_components=2, perplexity=10, random_state=42
-        ).fit_transform(olcekli)
+        ).fit_transform(scaled)
 
 def main():
     # Generating synthetic training and test customer data
-    rastgeleUretici = np.random.default_rng(21)
-    referansTarih = pd.Timestamp("2024-06-01")
+    rng = np.random.default_rng(21)
+    reference_date = pd.Timestamp("2024-06-01")
 
-    def veri_uret(n):
+    def generate_data(n):
         return pd.DataFrame({
-            "musteriId": [f"M{i:03d}" for i in range(n)],
-            "sozlesmeBaslangic": pd.to_datetime("2022-01-01") +
-                pd.to_timedelta(rastgeleUretici.integers(0, 900, n), unit="D"),
-            "aylikUcret": rastgeleUretici.normal(70, 20, n),
-            "toplamUcret": rastgeleUretici.normal(2000, 800, n),
-            "hizmetSayisi": rastgeleUretici.integers(1, 9, n),
-            "destekTaleplerinSayisi": rastgeleUretici.integers(0, 10, n),
-            "odemeGecikmesi": rastgeleUretici.integers(0, 5, n),
+            "customer_id": [f"M{i:03d}" for i in range(n)],
+            "contract_start": pd.to_datetime("2022-01-01") +
+                pd.to_timedelta(rng.integers(0, 880, n), unit="D"),
+            "monthly_charge": rng.normal(70, 20, n),
+            "total_charge": rng.normal(2000, 800, n).clip(min=0),
+            "service_count": rng.integers(1, 9, n),
+            "support_ticket_count": rng.integers(0, 10, n),
+            "payment_delay": rng.integers(0, 5, n),
         })
 
-    egitimVerisi = veri_uret(300)
-    testVerisi = veri_uret(100)
-    egitimHedef = (egitimVerisi["destekTaleplerinSayisi"] > 6).astype(int)
+    training_data = generate_data(300)
+    test_data = generate_data(100)
+    training_target = (training_data["support_ticket_count"] > 6).astype(int)
 
-    pipeline = OznitelikMuhendisligiPipeline()
-    egitimSonucu = pipeline.egit(egitimVerisi, egitimHedef, referansTarih)
-    testSonucu = pipeline.uygula(testVerisi, referansTarih)
+    pipeline = FeaturePipeline()
+    train_result = pipeline.fit_transform_train(training_data, training_target, reference_date)
+    test_result = pipeline.transform_test(test_data, reference_date)
 
-    print("Training PCA output shape:", egitimSonucu.shape)
-    print("Test PCA output shape:", testSonucu.shape)
+    print("Training PCA output shape:", train_result.shape)
+    print("Test PCA output shape:", test_result.shape)
     # Output:
     # Training PCA output shape: (300, 6)
     # Test PCA output shape: (100, 6)

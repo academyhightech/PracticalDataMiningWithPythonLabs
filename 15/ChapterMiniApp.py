@@ -8,54 +8,58 @@ from datetime import datetime, timezone
 # Drift and fairness results are reported for human review.
 
 @dataclass
-class Musteri:
-    musteri_kodu: str
-    aylik_ucret: float
-    grup: str
+class Customer:
+    customer_code: str
+    monthly_charge: float
+    group: str
 
-class ChurnIzlemeSistemi:
-    def __init__(self, model_surumu: str, kayma_esigi: float):
-        self.model_surumu = model_surumu
-        self.kayma_esigi = kayma_esigi
-        self.tahmin_kayitlari = []
+class ChurnMonitoringSystem:
+    def __init__(self, model_version: str, drift_threshold: float):
+        self.model_version = model_version
+        self.drift_threshold = drift_threshold
+        self.prediction_log = []
 
-    def tahmin_ekle(self, musteri: Musteri, olasilik: float, gercek: int) -> None:
+    def add_prediction(self, customer: Customer, probability: float, actual: int) -> None:
         # Decision threshold: 0.20, selected in Appendix A using out-of-fold (OOF) training probabilities.
-        tahmin = int(olasilik >= 0.20)
-        self.tahmin_kayitlari.append({
-            "grup": musteri.grup,
-            "tahmin": tahmin,
-            "gercek": gercek,
-            "zaman": datetime.now(timezone.utc).isoformat(),
+        prediction = int(probability >= 0.20)
+        self.prediction_log.append({
+            "prediction_id": len(self.prediction_log) + 1,  # Unique within this run
+            "model_version": self.model_version,
+            "probability": probability,
+            "group": customer.group,
+            "prediction": prediction,
+            "actual": actual,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         })
-        print(f"{musteri.musteri_kodu}: prediction={tahmin}, version={self.model_surumu}")
+        print(f"{customer.customer_code}: prediction={prediction}, "
+              f"version={self.model_version}")
 
-    def kayma_kontrolu(self, referans_ucretler, guncel_ucretler) -> bool:
-        fark = abs(mean(referans_ucretler) - mean(guncel_ucretler))
-        print(f"Drift gap: {fark:.2f}")
-        return fark > self.kayma_esigi
+    def check_drift(self, reference_charges, current_charges) -> bool:
+        difference = abs(mean(reference_charges) - mean(current_charges))
+        print(f"Drift gap: {difference:.2f}")
+        return difference > self.drift_threshold
 
-    def adillik_kontrolu(self) -> None:
+    def check_fairness(self) -> None:
         # Groups are derived from the records and sorted; because set order can change
         # from run to run, the output order is fixed with sorted().
-        for grup in sorted({k["grup"] for k in self.tahmin_kayitlari}):
-            grup_kayitlari = [k for k in self.tahmin_kayitlari if k["grup"] == grup]
-            hata = sum(k["tahmin"] != k["gercek"] for k in grup_kayitlari)
-            olumlu = sum(k["tahmin"] == 1 for k in grup_kayitlari)
+        for group in sorted({k["group"] for k in self.prediction_log}):
+            group_records = [k for k in self.prediction_log if k["group"] == group]
+            error = sum(k["prediction"] != k["actual"] for k in group_records)
+            positive = sum(k["prediction"] == 1 for k in group_records)
             print(
-                f"Group {grup}: positive={olumlu / len(grup_kayitlari):.2f}, "
-                f"error={hata / len(grup_kayitlari):.2f}"
+                f"Group {group}: positive={positive / len(group_records):.2f}, "
+                f"error={error / len(group_records):.2f}"
             )
 
 def main() -> None:
-    sistem = ChurnIzlemeSistemi("churn-logreg-1.2.0", kayma_esigi=8.0)
-    sistem.tahmin_ekle(Musteri("M-1042", 79.9, "A"), 0.78, 1)
-    sistem.tahmin_ekle(Musteri("M-2077", 54.0, "B"), 0.12, 0)
+    system = ChurnMonitoringSystem("churn-logreg-1.2.0", drift_threshold=8.0)
+    system.add_prediction(Customer("M-1042", 79.9, "A"), 0.78, 1)
+    system.add_prediction(Customer("M-2077", 54.0, "B"), 0.12, 0)
 
-    kayma_var = sistem.kayma_kontrolu([45, 51, 54], [65, 71, 78])
-    sistem.adillik_kontrolu()
+    drift_detected = system.check_drift([45, 51, 54], [65, 71, 78])
+    system.check_fairness()
 
-    if kayma_var:
+    if drift_detected:
         print("Decision: Model sent for human review.")
     else:
         print("Decision: Monitoring continues.")

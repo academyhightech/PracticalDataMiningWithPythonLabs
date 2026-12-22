@@ -1,4 +1,4 @@
-customerID,tenure,Contract,InternetService,TeknikDestek,MonthlyCharges,TotalCharges,Churn
+customerID,tenure,Contract,InternetService,TechnicalSupport,MonthlyCharges,TotalCharges,Churn
 C00001,2,Month-to-month,DSL,No,80.57,154.3,No
 C00002,2,Month-to-month,No,No,36.14,114.43,Yes
 C00003,39,Two year,DSL,Yes,89.21,3469.13,No

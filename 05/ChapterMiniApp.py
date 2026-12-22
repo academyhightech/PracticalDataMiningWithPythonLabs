@@ -10,103 +10,103 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
 from sklearn.metrics import accuracy_score
 
-class ChurnSiniflandiriciKarsilastirici:
+class ChurnClassifierComparer:
     """Mini application comparing five classifiers on the same dataset."""
 
-    def __init__(self, rastgele_tohum=99):
-        self.rastgele_tohum = rastgele_tohum
-        self.modeller = {}
-        self.cv_sonuclari = {}
+    def __init__(self, random_seed=99):
+        self.random_seed = random_seed
+        self.models_by_name = {}
+        self.cv_results = {}
 
-    def veri_uret(self, ornek_sayisi=300):
-        # Synthetic churn data: sozlesme_suresi, aylik_fatura, sikayet_sayisi
-        np.random.seed(self.rastgele_tohum)
-        sozlesme_suresi = np.random.randint(1, 60, ornek_sayisi)
-        aylik_fatura = np.random.uniform(20, 150, ornek_sayisi)
-        sikayet_sayisi = np.random.randint(0, 6, ornek_sayisi)
+    def generate_data(self, sample_count=300):
+        # Synthetic churn data: contract_months, monthly_bill, complaint_count
+        np.random.seed(self.random_seed)
+        contract_months = np.random.randint(1, 60, sample_count)
+        monthly_bill = np.random.uniform(20, 150, sample_count)
+        complaint_count = np.random.randint(0, 6, sample_count)
 
-        churn_etiketi = (
-            (sozlesme_suresi < 12).astype(int) * 0.4
-            + (sikayet_sayisi >= 3).astype(int) * 0.4
-            + (aylik_fatura > 110).astype(int) * 0.2
-            + np.random.normal(0, 0.1, ornek_sayisi)
+        churn_label = (
+            (contract_months < 12).astype(int) * 0.4
+            + (complaint_count >= 3).astype(int) * 0.4
+            + (monthly_bill > 110).astype(int) * 0.2
+            + np.random.normal(0, 0.1, sample_count)
         ) > 0.5
-        self.churn_etiketi = churn_etiketi.astype(int)
-        self.oznitelik_matrisi = np.column_stack(
-            [sozlesme_suresi, aylik_fatura, sikayet_sayisi]
+        self.churn_label = churn_label.astype(int)
+        self.feature_matrix = np.column_stack(
+            [contract_months, monthly_bill, complaint_count]
         ).astype(float)
         return self
 
-    def veriyi_bol(self):
+    def split_data(self):
         # The test set is split off first and is not used until selection is complete
-        X_egitim, X_test, y_egitim, y_test = train_test_split(
-            self.oznitelik_matrisi,
-            self.churn_etiketi,
+        X_train, X_test, y_train, y_test = train_test_split(
+            self.feature_matrix,
+            self.churn_label,
             test_size=0.3,
-            random_state=self.rastgele_tohum,
+            random_state=self.random_seed,
         )
-        self.X_egitim, self.X_test = X_egitim, X_test
-        self.y_egitim, self.y_test = y_egitim, y_test
+        self.X_train, self.X_test = X_train, X_test
+        self.y_train, self.y_test = y_train, y_test
         return self
 
-    def modelleri_tanimla(self):
+    def define_models(self):
         # Scale-sensitive models are kept in a Pipeline with their scaler,
         # so the scaler is re-learned in every cross-validation fold
-        tohum = self.rastgele_tohum
-        self.modeller = {
-            "karar_agaci": DecisionTreeClassifier(
-                max_depth=5, min_samples_leaf=8, random_state=tohum
+        seed = self.random_seed
+        self.models_by_name = {
+            "decision_tree": DecisionTreeClassifier(
+                max_depth=5, min_samples_leaf=8, random_state=seed
             ),
             "knn": Pipeline([
-                ("olcekleme", StandardScaler()),
+                ("scaler", StandardScaler()),
                 ("knn", KNeighborsClassifier(n_neighbors=7)),
             ]),
             "naive_bayes": GaussianNB(),
-            "lojistik_regresyon": Pipeline([
-                ("olcekleme", StandardScaler()),
-                ("lojistik", LogisticRegression(random_state=tohum)),
+            "logistic_regression": Pipeline([
+                ("scaler", StandardScaler()),
+                ("logistic", LogisticRegression(random_state=seed)),
             ]),
             "svm": Pipeline([
-                ("olcekleme", StandardScaler()),
-                ("svm", SVC(kernel="rbf", C=1.0, random_state=tohum)),
+                ("scaler", StandardScaler()),
+                ("svm", SVC(kernel="rbf", C=1.0, random_state=seed)),
             ]),
         }
         return self
 
-    def capraz_dogrula(self, kat_sayisi=5):
+    def cross_validate(self, n_folds=5):
         # Selection relies only on the cross-validation score on the training set
-        for model_adi, model in self.modeller.items():
-            skorlar = cross_val_score(
-                model, self.X_egitim, self.y_egitim, cv=kat_sayisi
+        for model_name, model in self.models_by_name.items():
+            cv_scores = cross_val_score(
+                model, self.X_train, self.y_train, cv=n_folds
             )
-            self.cv_sonuclari[model_adi] = (skorlar.mean(), skorlar.std())
+            self.cv_results[model_name] = (cv_scores.mean(), cv_scores.std())
         return self
 
-    def secileni_test_et(self):
+    def test_selected(self):
         # The test set is consulted only for the selected model, and only once
-        self.secilen_model = max(
-            self.cv_sonuclari, key=lambda ad: self.cv_sonuclari[ad][0]
+        self.selected_model = max(
+            self.cv_results, key=lambda name: self.cv_results[name][0]
         )
-        model = self.modeller[self.secilen_model]
-        model.fit(self.X_egitim, self.y_egitim)
-        self.test_dogrulugu = accuracy_score(self.y_test, model.predict(self.X_test))
+        model = self.models_by_name[self.selected_model]
+        model.fit(self.X_train, self.y_train)
+        self.test_accuracy = accuracy_score(self.y_test, model.predict(self.X_test))
         return self
 
-    def rapor_yazdir(self):
+    def print_report(self):
         print("=== Churn classifier comparison report ===")
         print("5-fold cross-validation (training set only):")
-        for model_adi, (ortalama, sapma) in sorted(
-            self.cv_sonuclari.items(), key=lambda oge: oge[1][0], reverse=True
+        for model_name, (mean, std) in sorted(
+            self.cv_results.items(), key=lambda item: item[1][0], reverse=True
         ):
-            print(f"  {model_adi:20s}: {ortalama:.3f} ± {sapma:.3f}")
-        print(f"\nSelected model: {self.secilen_model}")
-        print(f"Test accuracy (single evaluation): {self.test_dogrulugu:.3f}")
+            print(f"  {model_name:20s}: {mean:.3f} ± {std:.3f}")
+        print(f"\nSelected model: {self.selected_model}")
+        print(f"Test accuracy (single evaluation): {self.test_accuracy:.3f}")
 
 def main():
     # Flow: generate data -> split -> define -> cross-validate -> test -> report
-    uygulama = ChurnSiniflandiriciKarsilastirici(rastgele_tohum=99)
-    uygulama.veri_uret(ornek_sayisi=300).veriyi_bol().modelleri_tanimla()
-    uygulama.capraz_dogrula().secileni_test_et().rapor_yazdir()
+    app = ChurnClassifierComparer(random_seed=99)
+    app.generate_data(sample_count=300).split_data().define_models()
+    app.cross_validate().test_selected().print_report()
 
 if __name__ == "__main__":
     main()

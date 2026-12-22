@@ -3,22 +3,22 @@ import pandas as pd
 from mlxtend.preprocessing import TransactionEncoder
 
 # The list of 18 receipts from Block 1 is imported from the file in the same folder.
-from market_basket_islem_verisi import islemListesi
+from market_basket_transactions import transactions_list
 
 # TransactionEncoder converts variable-length item lists into a
 # boolean matrix with a fixed set of columns.
-urunKodlayici = TransactionEncoder()
-kodlanmisDizi = urunKodlayici.fit(islemListesi).transform(islemListesi)
+itemEncoder = TransactionEncoder()
+encodedArray = itemEncoder.fit(transactions_list).transform(transactions_list)
 
 # Column names come automatically from the product names, in alphabetical order.
-islemMatrisi = pd.DataFrame(kodlanmisDizi, columns=urunKodlayici.columns_)
+transaction_matrix = pd.DataFrame(encodedArray, columns=itemEncoder.columns_)
 
 if __name__ == "__main__":
-    print(islemMatrisi.shape)
+    print(transaction_matrix.shape)
     # Output: (18, 6)
-    print(islemMatrisi.head(3))
+    print(transaction_matrix.head(3))
     # Output:
-    #    ekmek  peynir  recel    sut  tereyagi  yumurta
-    # 0   True   False  False   True     False     True
-    # 1   True   False  False  False      True    False
-    # 2  False    True  False   True     False     True
+    #    bread  butter  cheese   eggs    jam   milk
+    # 0   True   False   False   True  False   True
+    # 1   True    True   False  False  False  False
+    # 2  False   False    True   True  False   True

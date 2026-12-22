@@ -12,18 +12,18 @@ optuna.logging.set_verbosity(optuna.logging.WARNING)
 class ChurnBoostingPipeline:
     """End-to-end boosting comparison pipeline for Elif's churn project."""
 
-    def __init__(self, ozellikMatrisi, hedefEtiket, random_state=42):
-        self.egitimX, self.testX, self.egitimY, self.testY = train_test_split(
-            ozellikMatrisi, hedefEtiket, test_size=0.2,
-            stratify=hedefEtiket, random_state=random_state,
+    def __init__(self, feature_matrix, target_label, random_state=42):
+        self.trainX, self.testX, self.trainY, self.testY = train_test_split(
+            feature_matrix, target_label, test_size=0.2,
+            stratify=target_label, random_state=random_state,
         )
         self.random_state = random_state
-        self.enIyiParametreler = None
-        self.enIyiModel = None
+        self.bestParams = None
+        self.bestModel = None
 
-    def temelModelleriKarsilastir(self):
+    def compareBaselineModels(self):
         # Compares XGBoost and LightGBM with near-default parameters
-        modelSozlugu = {
+        modelsByName = {
             "XGBoost": XGBClassifier(
                 n_estimators=200, max_depth=4, learning_rate=0.1,
                 eval_metric="logloss", random_state=self.random_state,
@@ -33,79 +33,80 @@ class ChurnBoostingPipeline:
                 random_state=self.random_state, verbose=-1,
             ),
         }
-        sonuclar = {}
-        for ad, model in modelSozlugu.items():
-            baslangic = time.time()
-            model.fit(self.egitimX, self.egitimY)
-            sure = time.time() - baslangic
-            olasilik = model.predict_proba(self.testX)[:, 1]
-            sonuclar[ad] = {
-                "auc": roc_auc_score(self.testY, olasilik),
+        results = {}
+        for name, model in modelsByName.items():
+            start = time.time()
+            model.fit(self.trainX, self.trainY)
+            elapsed = time.time() - start
+            probabilities = model.predict_proba(self.testX)[:, 1]
+            results[name] = {
+                "auc": roc_auc_score(self.testY, probabilities),
                 "f1": f1_score(self.testY, model.predict(self.testX)),
-                "sure": round(sure, 3),
+                "elapsed": round(elapsed, 3),
             }
-        return sonuclar
+        return results
 
-    def _hedefFonksiyon(self, trial):
+    def _objective(self, trial):
         # Optuna trial function: searches the XGBoost hyperparameter space
-        parametreler = {
+        params = {
             "max_depth": trial.suggest_int("max_depth", 3, 7),
             "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
             "n_estimators": trial.suggest_int("n_estimators", 100, 300),
             "subsample": trial.suggest_float("subsample", 0.6, 1.0),
         }
         model = XGBClassifier(
-            eval_metric="logloss", random_state=self.random_state, **parametreler
+            eval_metric="logloss", random_state=self.random_state,
+            n_jobs=1, **params,  # one thread keeps subsample reproducible
         )
         return cross_val_score(
-            model, self.egitimX, self.egitimY, scoring="roc_auc", cv=3
+            model, self.trainX, self.trainY, scoring="roc_auc", cv=3
         ).mean()
 
-    def optunaIleOptimizeEt(self, n_trials=20):
+    def optimizeWithOptuna(self, n_trials=20):
         # Seeded sampler: the same trials on every run with the same data
-        ornekleyici = optuna.samplers.TPESampler(seed=self.random_state)
-        calisma = optuna.create_study(direction="maximize", sampler=ornekleyici)
-        calisma.optimize(self._hedefFonksiyon, n_trials=n_trials)
-        self.enIyiParametreler = calisma.best_params
-        return calisma.best_params, calisma.best_value
+        sampler = optuna.samplers.TPESampler(seed=self.random_state)
+        study = optuna.create_study(direction="maximize", sampler=sampler)
+        study.optimize(self._objective, n_trials=n_trials)
+        self.bestParams = study.best_params
+        return study.best_params, study.best_value
 
-    def enIyiModeliEgit(self):
-        if self.enIyiParametreler is None:
-            raise RuntimeError("optunaIleOptimizeEt() must be called first")
-        self.enIyiModel = XGBClassifier(
+    def trainBestModel(self):
+        if self.bestParams is None:
+            raise RuntimeError("optimizeWithOptuna() must be called first")
+        self.bestModel = XGBClassifier(
             eval_metric="logloss", random_state=self.random_state,
-            **self.enIyiParametreler,
+            n_jobs=1, **self.bestParams,
         )
-        self.enIyiModel.fit(self.egitimX, self.egitimY)
-        olasilik = self.enIyiModel.predict_proba(self.testX)[:, 1]
-        return roc_auc_score(self.testY, olasilik)
+        self.bestModel.fit(self.trainX, self.trainY)
+        probabilities = self.bestModel.predict_proba(self.testX)[:, 1]
+        return roc_auc_score(self.testY, probabilities)
 
-def ana():
+def main():
     # Synthetic data resembling Elif's churn scenario, close to class imbalance
-    ozellikMatrisi, hedefEtiket = make_classification(
+    feature_matrix, target_label = make_classification(
         n_samples=3000, n_features=15, n_informative=8,
         weights=[0.75, 0.25], random_state=42,
     )
 
-    hat = ChurnBoostingPipeline(ozellikMatrisi, hedefEtiket)
+    pipeline = ChurnBoostingPipeline(feature_matrix, target_label)
 
     print("--- Baseline model comparison ---")
-    temelSonuclar = hat.temelModelleriKarsilastir()
-    for ad, metrikler in temelSonuclar.items():
-        print(f"{ad}: AUC={metrikler['auc']:.4f}, F1={metrikler['f1']:.4f}, "
-              f"time={metrikler['sure']} s")
+    baselineResults = pipeline.compareBaselineModels()
+    for name, metrics in baselineResults.items():
+        print(f"{name}: AUC={metrics['auc']:.4f}, F1={metrics['f1']:.4f}, "
+              f"time={metrics['elapsed']} s")
 
     print("\n--- Optuna optimization ---")
-    enIyiParametreler, enIyiCvSkoru = hat.optunaIleOptimizeEt(n_trials=20)
-    print(f"Best CV AUC: {enIyiCvSkoru:.4f}")
-    yuvarlanmis = {
-        ad: round(deger, 4) for ad, deger in enIyiParametreler.items()
+    bestParams, bestCvScore = pipeline.optimizeWithOptuna(n_trials=20)
+    print(f"Best CV AUC: {bestCvScore:.4f}")
+    roundedParams = {
+        name: round(value, 4) for name, value in bestParams.items()
     }
     print("Best parameters:")
-    print(f"  {yuvarlanmis}")
+    print(f"  {roundedParams}")
 
-    testAuc = hat.enIyiModeliEgit()
+    testAuc = pipeline.trainBestModel()
     print(f"\nTest AUC of the optimized model: {testAuc:.4f}")
 
 if __name__ == "__main__":
-    ana()
+    main()
